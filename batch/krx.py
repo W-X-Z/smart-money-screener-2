@@ -1,6 +1,8 @@
 """KRX 정보데이터시스템(data.krx.co.kr) 최소 클라이언트. requests 만 사용.
 
 pykrx 와 같은 방식으로 로그인(KRX_ID / KRX_PW)한 세션으로 getJsonData 를 호출한다.
+2026-12-25 회원제 개편으로 통계 화면은 로그인 없이 열리고, 데이터 상품 구매 이력이 없는 계정은 삭제됐다.
+그래서 계정이 없거나 로그인이 안 되면 비로그인 세션으로 계속 조회한다.
 일배치(batch/daily.py)가 쓴다. 로그인은 배치 실행당 1회.
 """
 
@@ -36,26 +38,36 @@ class KRX:
     def __init__(self, login_id: Optional[str] = None, login_pw: Optional[str] = None):
         self.login_id = login_id or os.environ.get("KRX_ID", "")
         self.login_pw = login_pw or os.environ.get("KRX_PW", "")
-        if not (self.login_id and self.login_pw):
-            raise KRXError("KRX_ID / KRX_PW 환경변수가 필요합니다")
         self.session: Optional[requests.Session] = None
         self.logged_in_at = 0.0
+        self.login_error = ""  # 로그인 실패 사유 (비로그인으로 조회 중일 때)
         self._isin: Dict[str, str] = {}
 
     def login(self) -> None:
         s = requests.Session()
         s.get(LOGIN_PAGE, headers={"User-Agent": UA}, timeout=15)
-        s.get(LOGIN_JSP, headers={"User-Agent": UA, "Referer": LOGIN_PAGE}, timeout=15)
-        payload = {"mbrNm": "", "telNo": "", "di": "", "certType": "",
-                   "mbrId": self.login_id, "pw": self.login_pw}
-        headers = {"User-Agent": UA, "Referer": LOGIN_PAGE}
-        data = s.post(LOGIN_URL, data=payload, headers=headers, timeout=15).json()
-        if data.get("_error_code") == "CD011":  # 중복 로그인 -> 기존 세션 끊고 진행
-            payload["skipDup"] = "Y"
-            data = s.post(LOGIN_URL, data=payload, headers=headers, timeout=15).json()
-        code = data.get("_error_code", "")
-        if code != "CD001":
-            raise KRXError(f"KRX 로그인 실패: {code} {data.get('_error_message', '')}")
+        if self.login_id and self.login_pw:
+            s.get(LOGIN_JSP, headers={"User-Agent": UA, "Referer": LOGIN_PAGE}, timeout=15)
+            payload = {"mbrNm": "", "telNo": "", "di": "", "certType": "",
+                       "mbrId": self.login_id, "pw": self.login_pw}
+            headers = {"User-Agent": UA, "Referer": LOGIN_PAGE}
+            try:
+                data = s.post(LOGIN_URL, data=payload, headers=headers, timeout=15).json()
+                if data.get("_error_code") == "CD011":  # 중복 로그인 -> 기존 세션 끊고 진행
+                    payload["skipDup"] = "Y"
+                    data = s.post(LOGIN_URL, data=payload, headers=headers, timeout=15).json()
+            except ValueError:  # 로그인 화면이 바뀌어 JSON 이 아닌 응답
+                data = {"_error_code": "응답형식", "_error_message": "로그인 응답을 읽지 못함"}
+            code = data.get("_error_code", "")
+            if code == "CD001":
+                self.login_error = ""
+            else:
+                reason = f"{code} {data.get('_error_message', '')}".strip()
+                if reason != self.login_error:
+                    print(f"  KRX 로그인이 안 돼서({reason}) 로그인 없이 조회할게요.")
+                self.login_error = reason
+                if code == "CD005":  # 계정 삭제됨 -> 다음 재접속부터는 로그인 시도 안 함
+                    self.login_id = self.login_pw = ""
         self.session, self.logged_in_at = s, time.time()
 
     def query(self, bld: str, **params) -> dict:
@@ -70,7 +82,8 @@ class KRX:
         try:
             return resp.json()
         except ValueError:
-            raise KRXError(f"KRX 응답 오류 ({bld}): HTTP {resp.status_code} {resp.text[:200]}")
+            hint = f" / 로그인 실패: {self.login_error}" if self.login_error else ""
+            raise KRXError(f"KRX 응답 오류 ({bld}): HTTP {resp.status_code} {resp.text[:200]}{hint}")
 
     # --- 사용하는 조회 ---
 
