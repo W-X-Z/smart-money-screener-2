@@ -17,7 +17,7 @@ DB 는 없습니다. 원천 데이터(`research/archive`)와 웹 데이터(`publ
 | 구성 | 파일 | 필요한 설정 |
 |---|---|---|
 | 공통 규칙 | `engine/archive.py`, `engine/signals.py` | - |
-| 일배치 | `batch/daily.py`, `research/collect.py`, `.github/workflows/daily.yml` | GitHub Secrets `KRX_ID`, `KRX_PW` |
+| 일배치 | `batch/daily.py`, `research/collect.py`, `.github/workflows/daily.yml` | 없어도 됨 (2026-12-25 KRX 개편 후 비로그인 조회. Secrets `KRX_ID`·`KRX_PW` 가 있으면 먼저 로그인 시도) |
 | 웹 | `public/index.html`, `vercel.json` | - |
 | 장중 | `screener/run.py`, `screener/loop.py`, `tools/install_intraday.sh` | Mac `.env` 키움 키, `git push` 가능 |
 | 검증 | `research/evaluate.py`, `research/filter_stats.py` | - |
